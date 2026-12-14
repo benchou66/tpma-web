@@ -48,6 +48,7 @@ label { font-size: 13px; color: var(--ink-2); }
 .tag.off { background: var(--line-2); color: var(--ink-3); }
 .tag.brand { background: var(--brand-soft); color: var(--brand); }
 .tag.lock { background: var(--accent-soft); color: var(--accent); }
+.tag.live-on { background: var(--bad); color: #fff; font-weight: 600; }
 .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 
 .table-wrap { overflow-x: auto; }

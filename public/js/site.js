@@ -39,6 +39,8 @@ const shell = (title, body, sub) => `<div class="page-title"><div class="wrap"><
 const lockTag = access => (access === '會員' ? ' <span class="tag lock">會員限定</span>' : '');
 const back = (href, text) => `<p class="back-link"><a href="${href}">← ${esc(text)}</a></p>`;
 const noData = text => `<div class="empty card">${esc(text || '目前沒有資料')}</div>`;
+// 線上課程的標示：直播進行中顯示紅色「直播中」，其餘顯示授課方式
+const modeTag = c => (!c.mode || c.mode === '實體' ? '' : c.live_status === '上課中' ? ' <span class="tag live-on">● 直播中</span>' : ` <span class="tag brand">${c.mode === '線上直播' ? '線上' : '實體＋線上'}</span>`);
 const newsLi = r => `<li><a href="#/news/${r.id}"><time>${roc(r.publish_date)}</time><span class="tag brand">${esc(r.category)}</span><span class="t">${esc(r.title)}${lockTag(r.access)}</span></a></li>`;
 const needLogin = msg => shell('會員專區', `<div class="card gate"><h2>${esc(msg || '請先登入會員')}</h2><p>此內容僅提供本會會員閱讀或使用。</p><a class="btn primary" href="#/login?next=${encodeURIComponent(location.hash)}">會員登入</a></div>`);
 
@@ -47,6 +49,7 @@ const ROUTES = [
   [/^$/, home], [/^about$/, () => staticPage('about')], [/^contact$/, () => staticPage('contact')], [/^officers$/, officers],
   [/^news$/, newsList], [/^news\/(\d+)$/, newsItem], [/^lectures$/, lectures], [/^lectures\/(\d+)$/, lecture],
   [/^courses$/, courses], [/^courses\/(\d+)$/, course], [/^activities$/, activities],
+  [/^live\/(\d+)$/, (q, id) => Live.viewer(id)], [/^teach\/(\d+)(?:\/([\w-]+))?$/, (q, id, key) => Live.host(id, key)], // 線上教室：學員端／講師端（js/live.js）
   [/^events$/, events], [/^events\/(\d+)$/, eventItem],
   [/^forms$/, forms], [/^laws$/, laws], [/^health$/, health], [/^links$/, links],
   [/^cancer$/, cancer], [/^cancer\/(\d+)$/, cancerArticle],
@@ -55,7 +58,8 @@ const ROUTES = [
 ];
 async function route() {
   const { path, query } = parseHash(), key = path.join('/');
-  const top = '#/' + (path[0] || '');
+  Live.stop(); // 離開線上教室時關閉連線與鏡頭
+  const top = ['live', 'teach'].includes(path[0]) ? '#/courses' : '#/' + (path[0] || '');
   $$('.main-nav > ul > li').forEach(li => li.classList.toggle('on', $$('a', li).some(a => a.getAttribute('href') === top) || (top === '#/' && $('a', li).getAttribute('href') === '#/')));
   view.onclick = null;
   for (const [re, fn] of ROUTES) {
@@ -76,10 +80,11 @@ async function home() {
   const hero = SET.banner_image ? ` style="background-image: linear-gradient(90deg, rgba(9,52,54,.92) 0%, rgba(9,52,54,.55) 60%, rgba(9,52,54,.2) 100%), url('${esc(encodeURI(SET.banner_image))}')"` : '';
   view.innerHTML = `<section class="hero"${hero}><div class="wrap"><p class="hero-kicker">${esc(SET.site_name || '')}</p><h1>${esc(SET.banner_title || '')}</h1><p class="hero-sub">${esc(SET.banner_sub || '')}</p>
       <div class="hero-actions"><a class="btn lg accent" href="#/courses">查詢學術課程</a><a class="btn lg light" href="#/member">${ME ? '進入會員專區' : '會員登入'}</a></div></div></section>
+    ${(d.live_now || []).length ? `<div class="wrap live-now">${d.live_now.map(c => `<a href="#/live/${c.id}"><span class="tag live-on">● 直播中</span><b>${esc(c.name)}</b><span class="muted">${esc(c.lecturer || '')}</span><span class="go">進入線上教室 →</span></a>`).join('')}</div>` : ''}
     <div class="wrap home-grid">
       <section><div class="sec-head"><h2>最新消息</h2><a href="#/news">全部消息 →</a></div><ul class="news-list">${d.news.map(newsLi).join('') || '<li class="muted">目前沒有消息</li>'}</ul></section>
       <aside>
-        <section class="card"><div class="sec-head"><h2>近期學術課程</h2><a href="#/courses">課程表 →</a></div>${d.courses.map(c => `<a class="mini" href="#/courses/${c.id}"><span class="mini-date"><b>${Number(c.course_date.slice(8))}</b>${Number(c.course_date.slice(5, 7))} 月</span><span><b>${esc(c.name)}</b><small>${esc(c.start_time || '')}　${esc(c.lecturer || '')}</small></span></a>`).join('') || '<p class="muted">目前沒有排定的課程</p>'}</section>
+        <section class="card"><div class="sec-head"><h2>近期學術課程</h2><a href="#/courses">課程表 →</a></div>${d.courses.map(c => `<a class="mini" href="#/courses/${c.id}"><span class="mini-date"><b>${Number(c.course_date.slice(8))}</b>${Number(c.course_date.slice(5, 7))} 月</span><span><b>${esc(c.name)}</b>${modeTag(c)}<small>${esc(c.start_time || '')}　${esc(c.lecturer || '')}</small></span></a>`).join('') || '<p class="muted">目前沒有排定的課程</p>'}</section>
         ${d.events.length ? `<section class="card"><div class="sec-head"><h2>康樂活動</h2><a href="#/events">全部 →</a></div>${d.events.map(e => `<a class="mini" href="#/events/${e.id}"><span class="mini-date"><b>${Number(e.event_date.slice(8))}</b>${Number(e.event_date.slice(5, 7))} 月</span><span><b>${esc(e.name)}</b><small>${esc(e.location || '')}　報名至 ${roc(e.reg_deadline)}</small></span></a>`).join('')}</section>` : ''}
       </aside>
     </div>
@@ -128,14 +133,16 @@ async function courses(q) {
   const past = q.when === 'past';
   const rows = await api('GET', '/api/site/courses' + (past ? '?when=past' : ''));
   view.innerHTML = shell('學術課程', `<div class="tabs"><a href="#/courses" class="${past ? '' : 'on'}">即將舉行</a><a href="#/courses?when=past" class="${past ? 'on' : ''}">已結束</a></div>
-    ${rows.length ? `<div class="table-wrap card flush"><table class="grid click"><thead><tr><th>日期</th><th>時間</th><th>課程名稱</th><th>講師</th><th>時數</th><th>學分認定</th></tr></thead><tbody>${rows.map(c => `<tr data-href="#/courses/${c.id}"><td>${roc(c.course_date)}</td><td>${esc(c.start_time || '')}</td><td><a href="#/courses/${c.id}">${esc(c.name)}</a></td><td>${esc(c.lecturer || '')}</td><td>${esc(c.hours ?? '')}</td><td class="small">${esc(c.accs || '—')}</td></tr>`).join('')}</tbody></table></div>` : noData(past ? '沒有已結束的課程' : '目前沒有排定的課程')}`, '醫師繼續教育課程與學分認定資訊');
+    ${rows.length ? `<div class="table-wrap card flush"><table class="grid click"><thead><tr><th>日期</th><th>時間</th><th>課程名稱</th><th>講師</th><th>時數</th><th>學分認定</th></tr></thead><tbody>${rows.map(c => `<tr data-href="#/courses/${c.id}"><td>${roc(c.course_date)}</td><td>${esc(c.start_time || '')}</td><td><a href="#/courses/${c.id}">${esc(c.name)}</a>${modeTag(c)}</td><td>${esc(c.lecturer || '')}</td><td>${esc(c.hours ?? '')}</td><td class="small">${esc(c.accs || '—')}</td></tr>`).join('')}</tbody></table></div>` : noData(past ? '沒有已結束的課程' : '目前沒有排定的課程')}`, '醫師繼續教育課程與學分認定資訊');
   view.onclick = e => { const tr = e.target.closest('tr[data-href]'); if (tr && !e.target.closest('a')) location.hash = tr.dataset.href; };
 }
 async function course(q, id) {
-  const d = await api('GET', `/api/site/courses/${id}`), c = d.course;
+  const d = await api('GET', `/api/site/courses/${id}`), c = d.course, online = c.mode && c.mode !== '實體';
   view.innerHTML = shell(c.name, `<div class="detail-grid"><article class="card prose"><h3>課程簡介</h3>${richText(c.summary || '（尚無簡介）')}
       <h3>授課講義</h3>${d.files.length ? `<ul class="file-list">${d.files.map(f => `<li>${fileLink(f)}</li>`).join('')}</ul>` : d.files_locked ? `<p class="muted">講義僅提供會員下載，請先 <a href="#/login?next=${encodeURIComponent(location.hash)}">登入會員</a>。</p>` : '<p class="muted">尚未提供講義</p>'}</article>
-    <aside class="card"><dl class="kv"><dt>課程日期</dt><dd>${roc(c.course_date)}</dd><dt>課程時間</dt><dd>${esc(c.start_time || '')}</dd><dt>課程時數</dt><dd>${esc(c.hours ?? '')} 小時</dd><dt>講師</dt><dd>${esc(c.lecturer || '')}${c.lecturer_title ? `<small>${esc(c.lecturer_title)}</small>` : ''}</dd><dt>地點</dt><dd>${esc(c.location || '')}</dd></dl>
+    <aside class="card">${online ? `<div class="live-box${c.live_status === '上課中' ? ' on' : ''}"><div class="row-head"><h3>線上教室</h3><span class="tag ${c.live_status === '上課中' ? 'live-on' : c.live_status === '已結束' ? 'off' : 'warn'}">${c.live_status === '上課中' ? '● 直播中' : esc(c.live_status || '未開始')}</span></div>
+        <p class="muted small">本課程可在線上即時上課。會員登入後進入教室，系統會記錄出席時間與點名回應，課後由公會登錄到課。</p><a class="btn primary block" href="#/live/${c.id}">${c.live_status === '已結束' ? '查看我的出席紀錄' : '進入線上教室'}</a></div>` : ''}
+      <dl class="kv"><dt>課程日期</dt><dd>${roc(c.course_date)}</dd><dt>課程時間</dt><dd>${esc(c.start_time || '')}</dd><dt>課程時數</dt><dd>${esc(c.hours ?? '')} 小時</dd><dt>授課方式</dt><dd>${esc(c.mode || '實體')}</dd><dt>講師</dt><dd>${esc(c.lecturer || '')}${c.lecturer_title ? `<small>${esc(c.lecturer_title)}</small>` : ''}</dd><dt>地點</dt><dd>${esc(c.location || '')}</dd></dl>
       <h3>學分認定</h3>${d.accreditations.length ? `<ul class="acc-list">${d.accreditations.map(a => `<li><b>${esc(a.society || '')}</b><span>${esc(a.dept || '')}　${esc(a.credits ?? '')} 學分</span><small>${esc(a.cert_no)}</small></li>`).join('')}</ul>` : '<p class="muted">申請中</p>'}</aside></div>${back('#/courses', '返回學術課程')}`);
 }
 async function activities() {
@@ -287,7 +294,7 @@ async function memberPage(q, which) {
   } else if (which === 'credits') {
     const rows = await api('GET', '/api/site/my/credits');
     const total = rows.reduce((s, r) => s + (Number(r.credit_sum) || 0), 0);
-    view.innerHTML = memberShell('學分與到課紀錄', `<p class="summary">共到課 ${rows.length} 堂，已認定學分合計 <b>${total}</b> 學分。如需紙本證明書請洽本會學術組。</p>${rows.length ? `<div class="table-wrap card flush"><table class="grid"><thead><tr><th>課程日期</th><th>課程名稱</th><th>時數</th><th>報到時間</th><th>已認定學分</th></tr></thead><tbody>${rows.map(r => `<tr><td>${roc(r.course_date)}</td><td><a href="#/courses/${r.id}">${esc(r.name)}</a></td><td>${esc(r.hours ?? '')}</td><td>${esc((r.checkin_at || '').slice(11, 16))}</td><td class="small">${esc(r.credits || '尚未認定')}</td></tr>`).join('')}</tbody></table></div>` : noData('尚無到課紀錄')}`);
+    view.innerHTML = memberShell('學分與到課紀錄', `<p class="summary">共到課 ${rows.length} 堂，已認定學分合計 <b>${total}</b> 學分。如需紙本證明書請洽本會學術組。</p>${rows.length ? `<div class="table-wrap card flush"><table class="grid"><thead><tr><th>課程日期</th><th>課程名稱</th><th>時數</th><th>報到時間</th><th>方式</th><th>已認定學分</th></tr></thead><tbody>${rows.map(r => `<tr><td>${roc(r.course_date)}</td><td><a href="#/courses/${r.id}">${esc(r.name)}</a></td><td>${esc(r.hours ?? '')}</td><td>${esc((r.checkin_at || '').slice(11, 16))}</td><td>${esc(r.method || '現場')}</td><td class="small">${esc(r.credits || '尚未認定')}</td></tr>`).join('')}</tbody></table></div>` : noData('尚無到課紀錄')}`);
   } else if (which === 'regs') {
     const rows = await api('GET', '/api/site/my/registrations');
     view.innerHTML = memberShell('活動報名紀錄', rows.length ? `<div class="stack-list">${rows.map(r => `<a class="card link-card" href="#/events/${r.id}"><div class="row-head"><h3>${esc(r.name)}</h3><span class="tag brand">${roc(r.event_date)}</span></div><p class="muted">${esc(r.location || '')}　${Object.entries(r.data).map(([k, v]) => `${esc(k)}：${esc(v)}`).join('　')}</p></a>`).join('')}</div>` : noData('尚未報名任何活動'));

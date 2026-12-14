@@ -14,6 +14,7 @@ const { run, get, all, tx, today, nowStr, hashPassword, verifyPassword, getSetti
 const C = require('./lib/crud');
 const { HttpError } = C;
 const R = require('./lib/reports');
+const live = require('./lib/live');
 const seeded = require('./lib/seed').seedIfEmpty();
 
 const PORT = parseInt(process.env.PORT, 10) || 3100;
@@ -28,6 +29,11 @@ const SETTINGS = {
   cert_signer: { label: '證書署名（理事長姓名）', module: 'member', type: 'text' },
   cert_text: { label: '會員證書內文（可用 {name} {member_no} {doc_cert_no}）', module: 'member', type: 'textarea' },
   review_fee: { label: '複審費用（每篇）', module: 'journal', type: 'number' },
+  live_min_percent: { label: '線上出席認定：在線時間須達實際上課時間的百分比', module: 'course', type: 'number', dflt: '80' },
+  live_min_rollcalls: { label: '線上出席認定：至少須回應的點名次數（0＝不要求；該堂點名次數較少時以實際次數為準）', module: 'course', type: 'number', dflt: '1' },
+  live_rollcall_seconds: { label: '線上點名的回應時限（秒）', module: 'course', type: 'number', dflt: '60' },
+  live_max_viewers: { label: '內建直播同時觀看人數上限（影像由講師電腦直接傳給每位學員，建議 30 人以內；人數多請在課程填外部視訊會議連結）', module: 'course', type: 'number', dflt: '30' },
+  live_ice_servers: { label: '直播連線伺服器 STUN／TURN（一行一筆，例：stun:stun.example.org:3478 或 turn:turn.example.org:3478|帳號|密碼；講師與學員不在同一個網路時需要）', module: 'course', type: 'textarea' },
   site_name: { label: '網站名稱', module: 'web', type: 'text', pub: true },
   site_notice: { label: '網站頂端提示訊息（留空則不顯示）', module: 'web', type: 'text', pub: true },
   banner_title: { label: '首頁標語', module: 'web', type: 'text', pub: true },
@@ -38,6 +44,7 @@ const SETTINGS = {
   contact_fax: { label: '傳真', module: 'web', type: 'text', pub: true },
   contact_email: { label: '電子郵件', module: 'web', type: 'text', pub: true },
 };
+const setting = k => getSetting(k, (SETTINGS[k] && SETTINGS[k].dflt) || ''); // 尚未存過的設定回傳預設值
 const publicSettings = () => Object.fromEntries(Object.entries(SETTINGS).filter(([, m]) => m.pub).map(([k]) => [k, getSetting(k)]));
 
 // ───────────────────────── HTTP 基礎 ─────────────────────────
@@ -86,7 +93,7 @@ const safeJson = s => { try { const o = JSON.parse(s || '{}'); return o && typeo
 const str = (v, max = 500) => String(v == null ? '' : v).trim().slice(0, max);
 
 // ───────────────────────── 登入狀態（Session）─────────────────────────
-const COOKIE = { staff: 'tpma_admin', member: 'tpma_member' };
+const COOKIE = { staff: 'tpma_admin', member: 'tpma_member', host: 'tpma_host' }; // host＝以講師連結進入線上教室
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 
 function createSession(res, kind, refId) {
@@ -155,6 +162,7 @@ async function handleApi(req, res, url, p) {
     }
     if (req.method !== 'GET' && !r.opts.raw) ctx.body = await readJson(req);
     const out = await r.handler(ctx);
+    if (r.opts.stream) return; // 事件串流：連線由處理函式自行維持
     if (!res.writableEnded) send(res, 200, out === undefined ? { ok: true } : out);
     return;
   }
@@ -222,7 +230,7 @@ on('POST', '/api/admin/login', ctx => {
   C.audit({ name: u.name }, '登入', '後台', null, username);
   return { ok: true };
 });
-on('POST', '/api/admin/logout', ctx => { const s = staffFromReq(ctx.req); if (s) C.audit(s, '登出', '後台', null, s.username); destroySession(ctx.req, ctx.res, 'staff'); });
+on('POST', '/api/admin/logout', ctx => { const s = staffFromReq(ctx.req); if (s) { C.audit(s, '登出', '後台', null, s.username); live.kick('s:' + s.id); } destroySession(ctx.req, ctx.res, 'staff'); });
 on('GET', '/api/admin/me', { staff: true }, ctx => adminMeta(ctx.staff));
 on('POST', '/api/admin/password', { staff: true }, ctx => {
   const u = get('SELECT password FROM users WHERE id = ?', ctx.staff.id);
@@ -285,7 +293,10 @@ C.hooks.hospitals = {
   },
 };
 C.hooks.payments = { beforeSave({ data, before, actor }) { if (!before) data.staff = actor.name; } };
-C.hooks.courses = { beforeDelete({ id }) { if (get('SELECT 1 AS x FROM attendance WHERE course_id = ?', id)) throw new HttpError(409, '此課程已有簽到紀錄，無法刪除'); } };
+C.hooks.courses = {
+  beforeDelete({ id }) { if (get('SELECT 1 AS x FROM attendance WHERE course_id = ?', id)) throw new HttpError(409, '此課程已有簽到紀錄，無法刪除'); },
+  afterDelete({ id }) { live.purge(id); },
+};
 C.hooks.forum_boards = { afterDelete({ id }) { run('DELETE FROM forum_posts WHERE board_id = ?', id); } }; // 刪除分類連帶刪除其所有文章
 C.hooks.forum_posts = { afterDelete({ id, before }) { if (!before.parent_id) run('DELETE FROM forum_posts WHERE parent_id = ?', id); } }; // 刪除主題連帶刪除回覆
 C.hooks.users = {
@@ -356,13 +367,13 @@ on('GET', '/api/admin/members/:id/extra', { staff: 'member' }, ctx => ({
 }));
 
 // ── 簽到管理／認定管理 ──
-const ATT_SQL = `SELECT a.id, a.kind, a.person_id, a.checkin_at,
+const ATT_SQL = `SELECT a.id, a.kind, a.person_id, a.checkin_at, a.method,
   CASE a.kind WHEN 'm' THEN m.name ELSE g.name END AS name,
   CASE a.kind WHEN 'm' THEN m.doc_cert_no ELSE g.doc_cert_no END AS doc_cert_no,
   CASE a.kind WHEN 'm' THEN m.id_no ELSE g.id_no END AS id_no
   FROM attendance a LEFT JOIN members m ON a.kind = 'm' AND m.id = a.person_id LEFT JOIN guests g ON a.kind = 'g' AND g.id = a.person_id`;
 const maskId = s => (s && s.length > 6 ? s.slice(0, 3) + '****' + s.slice(-3) : s || '');
-const attRow = r => ({ id: r.id, kind: r.kind, person_id: r.person_id, name: r.name, doc_cert_no: r.doc_cert_no, id_no: maskId(r.id_no), time: (r.checkin_at || '').slice(11, 16), kind_label: r.kind === 'm' ? '會員' : '非會員' });
+const attRow = r => ({ id: r.id, kind: r.kind, person_id: r.person_id, name: r.name, doc_cert_no: r.doc_cert_no, id_no: maskId(r.id_no), time: (r.checkin_at || '').slice(11, 16), kind_label: r.kind === 'm' ? '會員' : '非會員', method: r.method || '現場' });
 
 function findPeople(q, fuzzy) {
   q = str(q, 50); if (!q) return [];
@@ -507,7 +518,7 @@ on('GET', '/api/admin/dashboard', { staff: true }, ctx => {
     recent: can(ctx.staff, 'admin') ? all('SELECT at, user, action, entity, summary FROM audit_log ORDER BY id DESC LIMIT 8') : [],
   };
 });
-on('GET', '/api/admin/settings', { staff: true }, ctx => Object.fromEntries(Object.keys(SETTINGS).filter(k => can(ctx.staff, SETTINGS[k].module)).map(k => [k, getSetting(k)])));
+on('GET', '/api/admin/settings', { staff: true }, ctx => Object.fromEntries(Object.keys(SETTINGS).filter(k => can(ctx.staff, SETTINGS[k].module)).map(k => [k, setting(k)])));
 on('PUT', '/api/admin/settings', { staff: true }, ctx => {
   const changed = [];
   for (const [k, v] of Object.entries(ctx.body)) {
@@ -563,12 +574,15 @@ on('POST', '/api/site/login', ctx => {
   createSession(ctx.res, 'member', m.id);
   return { ok: true, name: m.name };
 });
-on('POST', '/api/site/logout', ctx => { destroySession(ctx.req, ctx.res, 'member'); });
+on('POST', '/api/site/logout', ctx => { if (ctx.member) live.kick('m:' + ctx.member.id); destroySession(ctx.req, ctx.res, 'member'); });
 
 // ── 公開內容 ──
+// 線上課程的教室狀態（實體課程為 NULL）
+const LIVE_STATUS = "(CASE WHEN c.mode IN ('線上直播', '實體＋線上') THEN COALESCE((SELECT r.status FROM live_rooms r WHERE r.course_id = c.id), '未開始') END)";
 on('GET', '/api/site/home', ctx => ({
   news: all(`SELECT id, title, category, publish_date, access FROM news WHERE published = 1 ${accessSql(ctx.member)} ORDER BY publish_date DESC, id DESC LIMIT 7`),
-  courses: all('SELECT id, name, course_date, start_time, lecturer, hours FROM courses WHERE published = 1 AND course_date >= ? ORDER BY course_date LIMIT 4', today()),
+  courses: all(`SELECT c.id, c.name, c.course_date, c.start_time, c.lecturer, c.hours, c.mode, ${LIVE_STATUS} AS live_status FROM courses c WHERE c.published = 1 AND c.course_date >= ? ORDER BY c.course_date LIMIT 4`, today()),
+  live_now: all(`SELECT c.id, c.name, c.lecturer FROM courses c JOIN live_rooms r ON r.course_id = c.id WHERE c.published = 1 AND r.status = '上課中' AND c.mode IN ('線上直播', '實體＋線上') ORDER BY c.course_date DESC LIMIT 3`),
   events: all('SELECT id, name, event_date, location, reg_deadline FROM events WHERE published = 1 AND event_date >= ? ORDER BY event_date LIMIT 2', today()),
   lectures: all(`SELECT id, title, author, publish_date, access FROM lectures WHERE published = 1 ${accessSql(ctx.member)} ORDER BY publish_date DESC LIMIT 3`),
 }));
@@ -594,10 +608,10 @@ on('GET', '/api/site/page/:slug', ctx => { const r = get('SELECT slug, title, bo
 
 // ── 學術活動 ──
 const ACC_LIST = "(SELECT group_concat(a.cert_no || '（' || a.credits || ' 學分）', '、') FROM accreditations a WHERE a.course_id = c.id)";
-on('GET', '/api/site/courses', ctx => all(`SELECT c.id, c.name, c.course_date, c.start_time, c.hours, c.lecturer, c.location, ${ACC_LIST} AS accs FROM courses c
+on('GET', '/api/site/courses', ctx => all(`SELECT c.id, c.name, c.course_date, c.start_time, c.hours, c.lecturer, c.location, c.mode, ${LIVE_STATUS} AS live_status, ${ACC_LIST} AS accs FROM courses c
   WHERE c.published = 1 AND c.course_date ${ctx.q.when === 'past' ? '<' : '>='} ? ORDER BY c.course_date ${ctx.q.when === 'past' ? 'DESC' : 'ASC'} LIMIT 100`, today()));
 on('GET', '/api/site/courses/:id', ctx => {
-  const c = get('SELECT id, name, code, course_date, start_time, hours, lecturer, lecturer_title, location, summary, file1, file2, file3 FROM courses WHERE id = ? AND published = 1', ctx.params.id);
+  const c = get(`SELECT c.id, c.name, c.code, c.course_date, c.start_time, c.hours, c.lecturer, c.lecturer_title, c.location, c.summary, c.mode, ${LIVE_STATUS} AS live_status, c.file1, c.file2, c.file3 FROM courses c WHERE c.id = ? AND c.published = 1`, ctx.params.id);
   if (!c) throw new HttpError(404, '課程不存在');
   const files = [c.file1, c.file2, c.file3].filter(Boolean);
   delete c.file1; delete c.file2; delete c.file3;
@@ -720,7 +734,7 @@ on('POST', '/api/site/my/change-request', { member: true }, ctx => {
   run("INSERT INTO change_requests (member_id, submitted_at, data, note, status, created_at, updated_at) VALUES (?,?,?,?,'未處理',?,?)", m.id, now, JSON.stringify(data), str(ctx.body.note, 300), now, now);
 });
 on('GET', '/api/site/my/payments', { member: true }, ctx => all('SELECT fee_type, year, amount, paid_date, receipt_no FROM payments WHERE member_id = ? ORDER BY paid_date DESC, id DESC', ctx.member.id));
-on('GET', '/api/site/my/credits', { member: true }, ctx => all(`SELECT c.id, c.name, c.course_date, c.hours, a.checkin_at,
+on('GET', '/api/site/my/credits', { member: true }, ctx => all(`SELECT c.id, c.name, c.course_date, c.hours, a.checkin_at, COALESCE(a.method, '現場') AS method,
   (SELECT group_concat(ac.cert_no || '（' || ac.credits || ' 學分）', '、') FROM credit_grants g JOIN accreditations ac ON ac.id = g.accreditation_id WHERE g.attendance_id = a.id) AS credits,
   (SELECT SUM(ac.credits) FROM credit_grants g JOIN accreditations ac ON ac.id = g.accreditation_id WHERE g.attendance_id = a.id) AS credit_sum
   FROM attendance a JOIN courses c ON c.id = a.course_id WHERE a.kind = 'm' AND a.person_id = ? ORDER BY c.course_date DESC`, ctx.member.id));
@@ -732,6 +746,9 @@ on('POST', '/api/site/my/password', { member: true }, ctx => {
   if (String(ctx.body.new || '').length < 8) throw new HttpError(400, '新密碼至少需 8 碼');
   run('UPDATE members SET web_password = ? WHERE id = ?', hashPassword(ctx.body.new), ctx.member.id);
 });
+
+// ═════════════════════════ 線上教室（遠端即時教學）═════════════════════════
+live.register({ on, SEC, str, staffFromReq, memberFromReq, can, createSession, readSession, setting });
 
 server.listen(PORT, () => {
   console.log(`台北市醫師公會網站系統已啟動`);

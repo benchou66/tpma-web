@@ -140,3 +140,10 @@ body.kiosk .kv { font-size: 18px; }
   .form-grid, .search-form { grid-template-columns: 1fr; }
   .field.span-2 { grid-column: auto; }
 }
+
+/* 線上教室 */
+.live-info { display: flex; flex-wrap: wrap; gap: 14px 32px; }
+.live-info div { display: grid; }
+.live-info b { font-size: 15px; }
+#host-link { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.live-att th, .live-att td { white-space: nowrap; }

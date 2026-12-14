@@ -23,6 +23,7 @@ const MENU = [
     { label: '課程規劃', items: [['課程新增', '#/e/courses/new'], ['課程查詢', '#/e/courses']] },
     { label: '學分認定', items: [['學分認定新增', '#/e/accreditations/new'], ['學分認定查詢', '#/e/accreditations']] },
     { label: '簽到管理', items: [['電腦簽到／簽到維護', '#/checkin'], ['認定管理', '#/grants']] },
+    { label: '遠端即時教學', items: [['線上教室', '#/live'], ['線上教室設定', '#/settings/course']] },
     { label: '報表列印', items: [['課程報表', '#/reports/course']] },
     { label: '系統設定', items: [['醫學會', '#/codes/society'], ['學分科別', '#/codes/credit_dept']] },
   ] },
@@ -113,6 +114,7 @@ async function route() {
     on = pre.filter(x => x.getAttribute('href').length === max);
   }
   links.forEach(x => x.classList.toggle('on', on.includes(x)));
+  view.onclick = null; view.onchange = null; // 清掉上一頁掛在主畫面的事件
   view.innerHTML = '<div class="loading">載入中…</div>';
   try {
     if (!a || a === 'dash') return await viewDash();
@@ -124,6 +126,7 @@ async function route() {
     if (a === 'codes') { if (!META.codeKinds[b]) throw new Error('找不到頁面'); return await viewList('codes', { kind: b }); }
     if (a === 'reports') return await viewReports(b, query);
     if (a === 'checkin') return b ? await viewCheckin(b) : await viewCheckinPick();
+    if (a === 'live') return b ? await viewLiveRoom(b) : await viewLive();
     if (a === 'grants') return await viewGrants(query);
     if (a === 'cards') return await viewCards();
     if (a === 'requests') return await viewRequests();
@@ -319,7 +322,7 @@ async function codeDialog(kind, id, reload) {
 // ───────────────────────── 通用表單 ─────────────────────────
 const FORM_EXTRA = {
   events: r => `<a class="btn" href="#/event-regs/${r.id}">已報名資訊</a>`,
-  courses: r => (can('course') ? `<a class="btn" href="#/checkin/${r.id}">簽到管理</a>` : ''),
+  courses: r => (can('course') ? `${r.mode && r.mode !== '實體' ? `<a class="btn" href="#/live/${r.id}">線上教室</a>` : ''}<a class="btn" href="#/checkin/${r.id}">簽到管理</a>` : ''),
   accreditations: r => `<a class="btn" href="#/grants?acc=${r.id}">認定管理</a>`,
 };
 async function viewForm(key, id, opt = {}) {
@@ -594,7 +597,7 @@ async function viewCheckin(courseId) {
   const input = $('#ck [name=q]'), msg = $('#ck-msg');
   const draw = () => {
     $('#ck-count').textContent = `報到人數：${d.attendees.length}`;
-    $('#ck-list').innerHTML = tableHtml([['name', '中文姓名'], ['doc_cert_no', '醫證號碼'], ['id_no', '身分證號'], ['time', '報到時間'], ['kind_label', '身分別']], d.attendees, r => `<button class="btn sm danger ghost no-kiosk" data-del="${r.id}">刪除</button>`);
+    $('#ck-list').innerHTML = tableHtml([['name', '中文姓名'], ['doc_cert_no', '醫證號碼'], ['id_no', '身分證號'], ['time', '報到時間'], ['kind_label', '身分別'], ['method', '方式']], d.attendees, r => `<button class="btn sm danger ghost no-kiosk" data-del="${r.id}">刪除</button>`);
   };
   const say = (text, cls) => { msg.textContent = text; msg.className = 'ck-msg ' + cls; };
   const reload = async () => { d = await api('GET', `/api/admin/courses/${courseId}/attendance`); draw(); };
@@ -622,6 +625,66 @@ async function viewCheckin(courseId) {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.body.classList.remove('kiosk'); });
 
+// ───────────────────────── 線上教室（遠端即時教學）─────────────────────────
+const liveTag = st => `<span class="tag ${st === '上課中' ? 'live-on' : st === '已結束' ? 'off' : 'warn'}">${st === '上課中' ? '● 上課中' : esc(st)}</span>`;
+async function viewLive() {
+  const rows = await api('GET', '/api/admin/live');
+  view.innerHTML = `<div class="page-head"><h1>線上教室</h1><div class="actions"><a class="btn" href="#/settings/course">線上教室設定</a><a class="btn primary" href="#/e/courses/new">＋ 新增課程</a></div></div>
+    <p class="muted">課程的「授課方式」設為「線上直播」或「實體＋線上」後會列在這裡。點選課程可取得講師連結、進入講師端，並在課後把線上出席轉入簽到紀錄。</p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table class="grid click"><thead><tr><th>課程日期</th><th>時間</th><th>課程名稱</th><th>講師</th><th>授課方式</th><th>教室狀態</th><th>目前在線</th><th>曾進教室</th><th>已轉入簽到</th></tr></thead><tbody>${rows.map(r => `<tr data-id="${r.id}"${r.course_date === todayStr() ? ' class="today"' : ''}><td>${roc(r.course_date)}</td><td>${esc(r.start_time || '')}</td><td>${esc(r.name)}</td><td>${esc(r.lecturer || '')}</td><td>${esc(r.mode)}${r.live_url ? '<br><small>外部視訊會議</small>' : ''}</td><td>${liveTag(r.status)}</td><td>${r.online}</td><td>${r.joined}</td><td>${r.attended}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">目前沒有線上課程。請到「課程新增／課程查詢」把課程的授課方式改為「線上直播」。</div>'}</div>`;
+  view.onclick = e => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/live/${tr.dataset.id}`; };
+}
+
+async function viewLiveRoom(id) {
+  let d = await api('GET', `/api/admin/live/${id}`);
+  const picked = new Set();
+  let first = true;
+  const hostLink = () => `${location.origin}/#/teach/${d.course.id}/${d.room.host_key}`;
+  const render = () => {
+    const c = d.course, r = d.room, n = d.rollcalls.length;
+    if (first) { d.rows.filter(x => x.qualified && !x.attended).forEach(x => picked.add(x.member_id)); first = false; }
+    for (const mid of [...picked]) if (!d.rows.some(x => x.member_id === mid && !x.attended)) picked.delete(mid);
+    view.innerHTML = `<div class="page-head"><h1>線上教室：${esc(c.name)}</h1><div class="actions"><a class="btn" href="#/live">← 線上教室</a><a class="btn" href="#/e/courses/${c.id}">編輯課程</a><a class="btn primary" href="/#/teach/${c.id}" target="_blank" rel="noopener">進入講師端 ↗</a></div></div>
+      <div class="card"><div class="live-info"><div><small>教室狀態</small><b>${liveTag(r.status)}</b></div><div><small>課程時間</small><b>${roc(c.course_date)} ${esc(c.start_time || '')}（${esc(c.hours ?? '')} 小時）</b></div><div><small>授課方式</small><b>${esc(c.mode)}${c.live_url ? '・外部視訊會議' : '・內建直播'}</b></div><div><small>最近一次開始</small><b>${r.started_at ? roc(r.started_at, true) : '—'}</b></div><div><small>結束</small><b>${r.ended_at ? roc(r.ended_at, true) : '—'}</b></div><div><small>實際上課時間</small><b>${r.minutes} 分鐘</b></div><div><small>目前在線</small><b>${d.online} 人</b></div></div></div>
+      <div class="card"><h3>講師連結</h3><p class="muted">把這個連結交給講師，講師不需要帳號就能進入講師端開鏡頭、分享螢幕、點名與結束上課。請只給講師本人，不要公開張貼；重新產生後舊連結立即失效。公會人員可直接按右上角「進入講師端」。</p>
+        <div class="filters"><input class="grow" id="host-link" readonly value="${esc(hostLink())}" aria-label="講師連結"><button class="btn primary" data-act="copy">複製連結</button><button class="btn danger" data-act="reset">重新產生</button></div></div>
+      <div class="card"><div class="page-head sub"><h2>線上出席紀錄</h2><div class="actions"><button class="btn sm" data-act="reload">重新整理</button><button class="btn sm" data-act="csv">匯出 CSV</button></div></div>
+        <p class="summary">系統依在線時間與點名回應預先勾選符合條件的學員：在線時間達實際上課時間的 ${d.rule.min_percent}%${d.rule.min_rollcalls ? `，且點名至少回應 ${d.rule.min_rollcalls} 次` : ''}。可自行增減勾選後再轉入簽到；條件可在「線上教室設定」調整。</p>
+        ${d.rows.length ? `<div class="table-wrap"><table class="grid live-att"><thead><tr><th><input type="checkbox" id="pick-all" aria-label="全選"></th><th>會員證號</th><th>姓名</th><th>醫師證號</th><th>進入時間</th><th>最後在線</th><th>在線時間</th><th>占上課時間</th><th>點名回應</th><th>簽到紀錄</th></tr></thead><tbody>${d.rows.map(x => `<tr><td>${x.attended ? '' : `<input type="checkbox" data-pick="${x.member_id}"${picked.has(x.member_id) ? ' checked' : ''} aria-label="選取 ${esc(x.name)}">`}</td><td>${esc(x.member_no)}</td><td>${esc(x.name)}</td><td>${esc(x.doc_cert_no || '')}</td><td>${roc(x.first_join, true)}</td><td>${roc(x.last_seen, true)}</td><td>${x.minutes} 分</td><td>${x.percent}%${x.qualified ? '' : ' <span class="tag warn">未達條件</span>'}</td><td>${x.acks}／${n}</td><td>${x.attended ? `<span class="tag ok">已簽到（${esc(x.attended)}）</span>` : '<span class="muted">尚未</span>'}</td></tr>`).join('')}</tbody></table></div>
+        <div class="form-foot"><span class="grow muted">轉入後即為這堂課的簽到紀錄，接著可到「認定管理」核給學分。</span><a class="btn" href="#/checkin/${c.id}">查看簽到紀錄</a><button class="btn primary" data-act="transfer">將勾選的 <span id="pick-n">${picked.size}</span> 人轉入簽到</button></div>` : '<div class="empty">還沒有會員進入這間教室</div>'}</div>
+      <div class="card"><h3>點名紀錄</h3>${n ? tableHtml([['t', '點名時間'], ['seconds', '回應時限（秒）'], ['online', '當時在線'], ['acks', '已回應']], d.rollcalls.map(x => ({ ...x, t: roc(x.started_at, true) + String(x.started_at).slice(16, 19) }))) : '<p class="muted">這堂課還沒有點名。講師端在上課中可按「點名」，學員須在時限內回應。</p>'}</div>`;
+  };
+  render();
+  view.onchange = e => {
+    if (e.target.id === 'pick-all') { d.rows.filter(x => !x.attended).forEach(x => (e.target.checked ? picked.add(x.member_id) : picked.delete(x.member_id))); return render(); }
+    const mid = Number(e.target.dataset.pick); if (!mid) return;
+    if (e.target.checked) picked.add(mid); else picked.delete(mid);
+    $('#pick-n').textContent = picked.size;
+  };
+  view.onclick = async e => {
+    const act = e.target.dataset.act; if (!act) return;
+    try {
+      if (act === 'reload') { d = await api('GET', `/api/admin/live/${id}`); render(); }
+      else if (act === 'copy') {
+        const inp = $('#host-link');
+        try { await navigator.clipboard.writeText(inp.value); } catch { inp.select(); document.execCommand('copy'); }
+        toast('已複製講師連結');
+      } else if (act === 'reset') {
+        if (!await confirmBox('重新產生後，舊的講師連結會立即失效，正在使用舊連結的講師端也會中斷。確定要重新產生嗎？', '重新產生')) return;
+        d.room.host_key = (await api('POST', `/api/admin/live/${id}/reset-key`, {})).host_key; render(); toast('已重新產生講師連結');
+      } else if (act === 'csv') {
+        downloadCsv(`線上出席紀錄：${d.course.name}.csv`, [['member_no', '會員證號'], ['name', '姓名'], ['doc_cert_no', '醫師證號'], ['first_join', '進入時間'], ['last_seen', '最後在線'], ['minutes', '在線分鐘'], ['percent', '占上課時間%'], ['acks', '點名回應次數'], ['total', '點名次數'], ['att', '簽到紀錄']], d.rows.map(x => ({ ...x, total: d.rollcalls.length, att: x.attended || '' })));
+      } else if (act === 'transfer') {
+        if (!picked.size) return toast('請先勾選要轉入簽到的學員', 'err');
+        if (!await confirmBox(`確定將勾選的 ${picked.size} 位學員登錄為這堂課的簽到紀錄（線上）嗎？`, '轉入簽到')) return;
+        const res = await api('POST', `/api/admin/live/${id}/attendance`, { member_ids: [...picked] });
+        picked.clear(); d = await api('GET', `/api/admin/live/${id}`); render();
+        toast(`已轉入 ${res.added} 人${res.skipped ? `（${res.skipped} 人原本已有簽到紀錄）` : ''}`);
+      }
+    } catch (err) { toast(err.message, 'err'); }
+  };
+}
+
 // ───────────────────────── 認定管理 ─────────────────────────
 async function viewGrants(query) {
   let acc = null, list = null;
@@ -640,7 +703,7 @@ async function viewGrants(query) {
     acc = d.accreditation; list = d.attendees;
     $('#gr').innerHTML = `<div class="card"><div class="page-head sub"><h2>${esc(acc.cert_no)}　到課名單（${list.length} 人）</h2><div class="actions"><button class="btn sm" data-act="all">全選</button><button class="btn sm" data-act="none">全不選</button><button class="btn sm" data-act="csv">匯出學會申報檔</button><button class="btn primary" data-act="save">儲存認定</button></div></div>
       ${d.any ? '' : '<p class="summary">此認定字號尚未設定承認名單，已預設全部勾選，確認後請按「儲存認定」。</p>'}
-      ${list.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>承認</th><th>中文姓名</th><th>醫師證號</th><th>身分別</th><th>報到時間</th></tr></thead><tbody>${list.map(a => `<tr><td><input type="checkbox" value="${a.id}"${a.granted || !d.any ? ' checked' : ''}></td><td>${esc(a.name)}</td><td>${esc(a.doc_cert_no)}</td><td>${esc(a.kind_label)}</td><td>${esc(a.time)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">此課程尚無簽到紀錄</div>'}</div>`;
+      ${list.length ? `<div class="table-wrap"><table class="grid"><thead><tr><th>承認</th><th>中文姓名</th><th>醫師證號</th><th>身分別</th><th>報到時間</th><th>方式</th></tr></thead><tbody>${list.map(a => `<tr><td><input type="checkbox" value="${a.id}"${a.granted || !d.any ? ' checked' : ''}></td><td>${esc(a.name)}</td><td>${esc(a.doc_cert_no)}</td><td>${esc(a.kind_label)}</td><td>${esc(a.time)}</td><td>${esc(a.method || '現場')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">此課程尚無簽到紀錄</div>'}</div>`;
   }
   $('.picker', view).addEventListener('pick', e => loadCourse(e.detail.id).catch(err => toast(err.message, 'err')));
   sel.addEventListener('change', () => sel.value && loadAcc(sel.value).catch(err => toast(err.message, 'err')));
