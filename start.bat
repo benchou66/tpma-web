@@ -3,7 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js not found. Please install Node.js 22.5 or later: https://nodejs.org
+  echo Node.js not found. Please install Node.js 22.13 or later: https://nodejs.org
   pause
   exit /b 1
 )

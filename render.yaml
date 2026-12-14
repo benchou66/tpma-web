@@ -1,0 +1,22 @@
+# Render 部署設定（https://render.com）。在 README 點「Deploy to Render」即可依此檔建立網站。
+# 免費方案：閒置 15 分鐘會休眠（下次開啟約需 1 分鐘喚醒），且磁碟不保留——
+# 每次重啟都會回到示範資料，只適合展示。正式使用請改用可保留磁碟的方案並設定 TPMA_DATA。
+services:
+  - type: web
+    runtime: node
+    name: tpma-web
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: TPMA_SECURE          # 以 HTTPS 提供服務，登入 Cookie 加上 Secure
+        value: "1"
+      - key: TPMA_NOINDEX         # 示範站不讓搜尋引擎收錄
+        value: "1"
+      - key: TPMA_ADMIN_PASSWORD  # 後台 admin 的初始密碼（部署時自行輸入，至少 8 碼）
+        sync: false
+      - key: TPMA_MEMBER_PASSWORD # 示範會員 20001～20040 的初始密碼（部署時自行輸入，至少 8 碼）
+        sync: false

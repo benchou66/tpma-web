@@ -49,6 +49,7 @@ const SEC = {
   'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'",
 };
+if (process.env.TPMA_NOINDEX === '1') SEC['X-Robots-Tag'] = 'noindex, nofollow'; // 示範站：不讓搜尋引擎收錄
 
 function send(res, status, obj) {
   const body = JSON.stringify(obj);

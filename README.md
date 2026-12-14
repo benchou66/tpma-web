@@ -7,9 +7,23 @@
 
 前後台共用同一個資料庫，原本「會內系統 ↔ 網站」之間的資料轉檔不再需要。
 
-## 啟動
+## 線上示範（部署成可瀏覽的網站）
 
-需要 Node.js 22.5 以上（使用內建的 SQLite，**不需安裝任何套件**）。
+GitHub 只存放程式碼，不會執行網站。要得到一個可以直接打開的網址，需要部署到能執行 Node.js 的主機。
+本專案已附 [Render](https://render.com) 的部署設定（`render.yaml`），按下面的按鈕即可建立：
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/benchou66/tpma-web)
+
+1. 用 GitHub 帳號登入 Render。
+2. 依畫面輸入兩個初始密碼（各至少 8 碼）：`TPMA_ADMIN_PASSWORD`（後台 `admin` 的密碼）、`TPMA_MEMBER_PASSWORD`（示範會員 20001～20040 的密碼）。
+3. 按 Apply，等待約 2～3 分鐘，完成後會得到 `https://〈服務名稱〉.onrender.com` 的網址；後台在網址後面加 `/admin`。
+
+免費方案的限制：閒置 15 分鐘後休眠，下次開啟約需 1 分鐘喚醒；磁碟不保留，**每次重啟都會回到示範資料**，只適合展示。
+正式使用請改用可保留磁碟的主機或方案，並用 `TPMA_DATA` 指定資料目錄。
+
+## 啟動（在自己的電腦或主機上）
+
+需要 Node.js 22.13 以上（使用內建的 SQLite，**不需安裝任何套件**）。
 
 ```
 node server.js
@@ -25,7 +39,16 @@ Windows 也可以直接執行 `start.bat`。
 首次啟動會自動建立資料庫與示範資料，並把**初始帳號密碼寫在 `data/初始帳號.txt`**（密碼為隨機產生，每台機器不同）。
 `data/` 內含資料庫、上傳檔案與初始帳號，已列入 `.gitignore`，不會進版控。
 
-環境變數：`PORT`（預設 3100）、`TPMA_DATA`（資料目錄位置）、`TPMA_SECURE=1`（以 HTTPS 上線時 Cookie 加上 Secure）。
+環境變數：
+
+| 變數 | 用途 |
+|---|---|
+| `PORT` | 連接埠，預設 3100 |
+| `TPMA_DATA` | 資料目錄位置（資料庫、上傳檔案） |
+| `TPMA_SECURE=1` | 以 HTTPS 上線時，登入 Cookie 加上 Secure |
+| `TPMA_NOINDEX=1` | 示範站：要求搜尋引擎不要收錄 |
+| `TPMA_ADMIN_PASSWORD` | 首次建立資料時 `admin` 的初始密碼（至少 8 碼；未設定則隨機產生） |
+| `TPMA_MEMBER_PASSWORD` | 首次建立資料時示範會員的初始密碼（至少 8 碼；未設定則隨機產生） |
 
 ## 架構
 

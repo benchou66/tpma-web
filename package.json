@@ -1,0 +1,13 @@
+{
+  "name": "tpma-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "台北市醫師公會網站系統（前台＋會務管理後台）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13 <25"
+  }
+}
